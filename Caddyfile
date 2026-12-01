@@ -1,0 +1,8 @@
+{
+    local_certs
+    auto_https disable_redirects
+}
+localhost {
+    encode gzip
+    reverse_proxy dpm:8000
+}

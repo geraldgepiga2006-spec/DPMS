@@ -1,0 +1,69 @@
+services:
+  db:
+    image: mysql:8.4
+    restart: unless-stopped
+    command: ["--innodb-buffer-pool-size=64M", "--performance-schema=OFF"]
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD}
+      MYSQL_DATABASE: dpm
+      MYSQL_USER: dpm
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD}
+    volumes: ["mysql_data:/var/lib/mysql"]
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "--silent"]
+      interval: 5s
+      timeout: 5s
+      retries: 40
+      start_period: 20s
+  phpmyadmin:
+    image: phpmyadmin:5
+    restart: unless-stopped
+    environment:
+      PMA_HOST: db
+    ports: ["127.0.0.1:8080:80"]
+    depends_on:
+      db:
+        condition: service_healthy
+  dpm:
+    build: .
+    restart: unless-stopped
+    expose: ["8000"]
+    environment:
+      SECRET_KEY: ${SECRET_KEY}
+      ADMIN_USER: ${ADMIN_USER:-}
+      ADMIN_PASSWORD_B64: ${ADMIN_PASSWORD_B64:-}
+      DB_HOST: db
+      DB_NAME: dpm
+      DB_USER: dpm
+      DB_PASSWORD: ${MYSQL_PASSWORD}
+      SQLITE_PATH: /data/dpm.db
+      COOKIE_SECURE: "1"
+      BEHIND_PROXY: "1"
+      TZ_OFFSET: "8"
+    volumes: ["dpm_data:/data:ro"]
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    depends_on:
+      db:
+        condition: service_healthy
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    ports: ["127.0.0.1:8443:443"]
+    volumes: ["./Caddyfile:/etc/caddy/Caddyfile:ro", "caddy_data:/data", "caddy_config:/config"]
+    depends_on: [dpm]
+  backup:
+    image: mysql:8.4
+    restart: unless-stopped
+    environment:
+      MYSQL_PWD: ${MYSQL_ROOT_PASSWORD}
+    volumes: ["./backups:/backups"]
+    entrypoint: ["/bin/sh", "-c", "while true; do f=/backups/dpm-$$(date +%Y-%m-%d_%H%M).sql.gz; mysqldump -h db -uroot --single-transaction --no-tablespaces dpm | gzip > $$f || rm -f $$f; find /backups -name 'dpm-*.sql.gz' -mtime +14 -delete; sleep 86400; done"]
+    depends_on:
+      db:
+        condition: service_healthy
+volumes:
+  dpm_data:
+  mysql_data:
+  caddy_data:
+  caddy_config:
